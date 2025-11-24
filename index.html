@@ -1,188 +1,294 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>江苏省设施与老年人口数据可视化</title>
-    <!-- 引入ECharts CDN -->
-    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
-    <style>
-        body {
-            font-family: 'Microsoft YaHei', Arial, sans-serif;
-            margin: 0;
-            padding: 20px;
-            background-color: #f5f5f5;
+    <style type="text/css">
+		body, html {
+			width: 100%;
+			height: 100%;
+			margin:0;
+			font-family:"微软雅黑";
+		}
+		#container{
+			width:100%;
+			height:100%;
         }
-        .container {
-            max-width: 1200px;
-            margin: 0 auto;
-            background: white;
-            padding: 20px;
-            box-shadow: 0 0 10px rgba(0,0,0,0.1);
-            border-radius: 5px;
-        }
-        h1 {
+        #result{
+            position: fixed;
+            top: 10px;
+            left: 20px;
+            width: 300px;
+            height: 40px;
+            line-height: 40px;
             text-align: center;
-            color: #333;
+            background: #fff;
+            box-shadow: 0 2px 6px 0 rgba(27, 142, 236, 0.5);
+            border-radius: 7px;
+            z-index: 99;
         }
-        #chart-container {
-            width: 100%;
-            height: 600px;
-            margin-top: 20px;
+        #input {
+            position: fixed;
+            top: 60px;
+            left: 20px;
+            width: 300px;
+            background: #fff;
+            padding: 15px;
+            box-shadow: 0 2px 6px 0 rgba(27, 142, 236, 0.5);
+            border-radius: 7px;
+            z-index: 99;
         }
-        .description {
-            margin: 20px 0;
-            line-height: 1.6;
-            color: #666;
+        button {
+            margin: 5px;
+            padding: 8px 15px;
         }
-    </style>
+        .control-panel {
+            margin-top: 10px;
+            text-align: center;
+        }
+	</style>
+	<script type="text/javascript" src="//api.map.baidu.com/api?type=webgl&v=1.0&ak=YxgGVKs4dKe6Z9xdMIqnk17Ir7F72XEq"></script>
+    <!-- 引入轨迹动画库 -->
+    <script type="text/javascript" src="https://unpkg.com/@bmapgl-plugin/track"></script>
+    <script type="text/javascript" src="//mapopen-pub-jsapi.bj.bcebos.com/jsapiGlgeo/track.js"></script>
+    <title>根据起点和终点经纬度驾车导航</title>
 </head>
 <body>
-    <div class="container">
-        <h1>江苏省各市养老设施与老年人口对比</h1>
-        <div class="description">
-            <p>本图表展示了江苏省13个地级市的养老院、医院、公园数量以及老年人口分布情况。</p>
+    <div id="container"></div>
+    <div id="result">噜噜北京市驾车导航路线 </div>
+    <div id="input">
+        <label for="startPoint">起点</label>
+        <input type="text" id="startPoint" placeholder="请输入起点地址"><BR>
+        <label for="endPoint">终点</label>
+        <input type="text" id="endPoint" placeholder="请输入终点地址"><BR><BR>
+        <button id="searchRoute">规划最佳路线</button>
+        <div class="control-panel">
+            <button id="startAnimation">开始轨迹动画</button>
+            <button id="pauseAnimation">暂停动画</button>
+            <button id="resumeAnimation">继续动画</button>
+            <button id="stopAnimation">停止动画</button>
         </div>
-        <div id="chart-container"></div>
     </div>
 
     <script>
-        // 初始化图表
-        var chartDom = document.getElementById('chart-container');
-        var myChart = echarts.init(chartDom);
+        // 初始化地图
+        var map = new BMapGL.Map("container", {
+                displayOptions: {
+                indoor: false,
+                poiText: true,
+                poiIcon: false,
+                building: true,
+            }
+        });
+         //设置地图样式
+        map.setMapStyleV2({
+            styleId: '124d714af6fcba9a50e8e81742dc32d1'
+        });
+
         
-        // 图表配置
-        var option = {
-            title: {
-                text: '设施数量与老年人口对比',
-                subtext: '数据来源: 江苏省统计局',
-                left: 'center'
-            },
-            tooltip: {
-                trigger: 'axis',
-                axisPointer: {
-                    type: 'shadow'
-                },
-                formatter: function(params) {
-                    var result = params[0].name + '<br/>';
-                    params.forEach(function(item) {
-                        result += item.marker + ' ' + item.seriesName + ': ' + item.value;
-                        if (item.seriesName === '老年人口(万)') {
-                            result += ' 万';
+        map.centerAndZoom(new BMapGL.Point(116.404, 39.915), 11);//设置中心点
+        map.enableScrollWheelZoom(true);//允许用户缩放
+        map.setTilt(35);//倾斜35度
+        
+        // 添加控件
+        map.addControl(new BMapGL.NavigationControl());
+        map.addControl(new BMapGL.ScaleControl({anchor: BMAP_ANCHOR_TOP_LEFT}));
+        map.addControl(new BMapGL.ZoomControl());
+        
+        // 创建地址解析器实例
+        var myGeo = new BMapGL.Geocoder();
+        
+        // 存储变量
+        var startPoint = null;
+        var endPoint = null;
+        var track = null;
+        var trackLine = null;
+        var movePoint = null;
+        
+        // 规划路线按钮事件
+        document.getElementById('searchRoute').addEventListener('click', function() {
+            var startAddress = document.getElementById('startPoint').value;
+            var endAddress = document.getElementById('endPoint').value;
+            
+            if (!startAddress || !endAddress) {
+                alert('请输入起点和终点地址');
+                return;
+            }
+            
+            // 解析起点地址
+            myGeo.getPoint(startAddress, function(point) {
+                if (point) {
+                    startPoint = point;
+                    
+                    // 解析终点地址
+                    myGeo.getPoint(endAddress, function(point) {
+                        if (point) {
+                            endPoint = point;
+                            
+                            // 清除之前的路线
+                            map.clearOverlays();
+                            
+                            // 添加起点和终点标记
+                            var startMarker = new BMapGL.Marker(startPoint);
+                            var endMarker = new BMapGL.Marker(endPoint);
+                            map.addOverlay(startMarker);
+                            map.addOverlay(endMarker);
+                            
+                            // 规划驾车路线
+                            var driving = new BMapGL.DrivingRoute(map, {
+                                renderOptions: {
+                                    map: map, 
+                                    autoViewport: true
+                                },
+                                onSearchComplete: function(results) {
+                                    if (driving.getStatus() === BMAP_STATUS_SUCCESS) {
+                                        // 获取路线数据并创建轨迹动画
+                                        createTrackAnimation(results);
+                                        document.getElementById('result').innerHTML = '路线规划完成，点击开始动画';
+                                       
+                                        map.addOverlay(startMarker);
+                                        map.addOverlay(endMarker);
+                                    } else {
+                                        document.getElementById('result').innerHTML = '路线规划失败';
+                                    }
+                                }
+                            });
+                            driving.search(startPoint, endPoint);
+                            
                         } else {
-                            result += ' 个';
+                            alert('无法解析终点地址，请重新输入');
                         }
-                        result += '<br/>';
-                    });
-                    return result;
+                    }, '北京市');
+                } else {
+                    alert('无法解析起点地址，请重新输入');
                 }
-            },
-            legend: {
-                data: ['养老院', '医院', '公园', '老年人口(万)'],
-                top: 40
-            },
-            grid: {
-                left: '3%',
-                right: '4%',
-                bottom: '3%',
-                containLabel: true,
-                top: 100
-            },
-            xAxis: {
-                type: 'value',
-                name: '数量',
-                axisLabel: {
-                    formatter: function(value) {
-                        return value.toLocaleString();
+            }, '北京市');
+        });
+
+        // 创建轨迹动画
+        function createTrackAnimation(results) {
+            // 清除之前的轨迹
+            if (track) {
+                track.destroy();
+            }
+            
+            // 获取路线路径点
+            var plan = results.getPlan(0);
+            var trackData = [];
+            
+            // 提取所有路径点
+            for (var i = 0; i < plan.getNumRoutes(); i++) {
+                var route = plan.getRoute(i);
+                var path = route.getPath();
+                for (var j = 0; j < path.length; j++) {
+                    trackData.push(new Track.TrackPoint(path[j]));
+                }
+            }
+   
+            // 创建颜色偏移数组
+            var colorOffset = [];
+            for (var i = 0; i < trackData.length; i++) {
+                var choose = [0.9, 0.5, 0.1];
+                var color = choose[Math.floor(Math.random() * choose.length)];
+                colorOffset.push(color);
+            }
+            
+            // 创建轨迹视图
+            track = new Track.View(map, {
+                lineLayerOptions: {
+                    style: {
+                        strokeWeight: 8,
+                        strokeLineJoin: 'round',
+                        strokeLineCap: 'round'
                     }
                 }
-            },
-            yAxis: {
-                type: 'category',
-                data: ['南京', '苏州', '连云港', '徐州', '宿迁', '淮安', '盐城', '泰州', '扬州', '镇江', '南通', '常州', '无锡'],
-                axisLabel: {
-                    interval: 0,
-                    rotate: 0
+            });
+            
+            // 创建轨迹线
+            trackLine = new Track.LocalTrack({
+                trackPath: trackData,
+                duration: 30, // 30秒完成动画
+                style: {
+                    sequence: true,
+                    marginLength: 32,
+                    arrowColor: '#fff',
+                    strokeTextureUrl: '//mapopen-pub-jsapi.bj.bcebos.com/jsapiGlgeo/img/down.png',
+                    strokeTextureWidth: 64,
+                    strokeTextureHeight: 32,
+                    traceColor: [255, 165, 0]
+                },
+                linearTexture: [[0, '#f45e0c'], [0.5, '#f6cd0e'], [1, '#2ad61d']],
+                gradientColor: colorOffset
+            });
+            
+            // 轨迹状态监听
+            trackLine.on(Track.LineCodes.STATUS, (status) => {
+                switch (status) {
+                    case Track.StatusCodes.PLAY:
+                        document.getElementById('result').innerHTML = '动画播放中';
+                        break;
+                    case Track.StatusCodes.RESUME:
+                        document.getElementById('result').innerHTML = '动画继续';
+                        break;
+                    case Track.StatusCodes.PAUSE:
+                        document.getElementById('result').innerHTML = '动画暂停';
+                        break;
+                    case Track.StatusCodes.STOP:
+                        document.getElementById('result').innerHTML = '动画停止';
+                        break;
+                    case Track.StatusCodes.FINISH:
+                        document.getElementById('result').innerHTML = '动画完成';
+                        break;
+                    default:
+                        break;
                 }
-            },
-            series: [
-                {
-                    name: '养老院',
-                    type: 'bar',
-                    stack: 'total',
-                    label: {
-                        show: true,
-                        position: 'insideRight',
-                        formatter: '{c}个'
-                    },
-                    emphasis: {
-                        focus: 'series'
-                    },
-                    itemStyle: {
-                        color: '#5470C6'
-                    },
-                    data: [272, 178, 105, 190, 135, 193, 165, 150, 113, 128, 278, 111, 158]
-                },
-                {
-                    name: '医院',
-                    type: 'bar',
-                    stack: 'total',
-                    label: {
-                        show: true,
-                        position: 'insideRight',
-                        formatter: '{c}个'
-                    },
-                    emphasis: {
-                        focus: 'series'
-                    },
-                    itemStyle: {
-                        color: '#91CC75'
-                    },
-                    data: [269, 949, 80, 157, 131, 377, 156, 115, 76, 61, 108, 103, 526]
-                },
-                {
-                    name: '公园',
-                    type: 'bar',
-                    stack: 'total',
-                    label: {
-                        show: true,
-                        position: 'insideRight',
-                        formatter: '{c}个'
-                    },
-                    emphasis: {
-                        focus: 'series'
-                    },
-                    itemStyle: {
-                        color: '#FAC858'
-                    },
-                    data: [484, 898, 70, 178, 326, 68, 141, 214, 282, 166, 540, 906, 257]
-                },
-                {
-                    name: '老年人口(万)',
-                    type: 'bar',
-                    stack: 'total',
-                    label: {
-                        show: true,
-                        position: 'insideRight',
-                        formatter: '{c}万'
-                    },
-                    emphasis: {
-                        focus: 'series'
-                    },
-                    itemStyle: {
-                        color: '#EE6666'
-                    },
-                    data: [209.72, 251.56, 105.94, 218.2, 57.23, 103.83, 201.5, 127.48, 130.95, 75.84, 231.87, 111.08, 147.38]
+            });
+            
+            // 将轨迹线添加到视图
+            track.addTrackLine(trackLine);
+            track.focusTrack(trackLine);
+            
+            // 创建移动点(小车图标)
+            movePoint = new Track.GroundPoint({
+                point: trackData[0].getPoint(),
+                style: {
+                    url: 'lulu.gif',//mapopen-pub-jsapi.bj.bcebos.com/jsapiGlgeo/img/car.png
+                    level: 20,
+                    scale: 1,
+                    size: new BMapGL.Size(50, 50),
+                    anchor: new BMapGL.Size(0.5, 0.5),
                 }
-            ]
-        };
+            });
+            
+            // 将移动点设置到轨迹线上
+            trackLine.setMovePoint(movePoint);
+        }
 
-        // 应用配置
-        myChart.setOption(option);
-        
-        // 响应式调整
-        window.addEventListener('resize', function() {
-            myChart.resize();
+        // 动画控制函数
+        document.getElementById('startAnimation').addEventListener('click', function() {
+            if (trackLine) {
+                trackLine.startAnimation();
+            } else {
+                alert('请先规划路线');
+            }
+        });
+
+        document.getElementById('pauseAnimation').addEventListener('click', function() {
+            if (trackLine) {
+                trackLine.pauseAnimation();
+            }
+        });
+
+        document.getElementById('resumeAnimation').addEventListener('click', function() {
+            if (trackLine) {
+                trackLine.resumeAnimation();
+            }
+        });
+
+        document.getElementById('stopAnimation').addEventListener('click', function() {
+            if (trackLine) {
+                trackLine.stopAnimation();
+            }
         });
     </script>
 </body>
